@@ -31,13 +31,15 @@ from pre_commit_elisp import run_elisp
 
 def elisp_check_parens() -> int:
     return run_elisp("""
-    (dolist (file command-line-args-left)
-      (message "[ELISP CHECK-PARENS] %s" file)
-      (with-temp-buffer
-        (setq-local lexical-binding t)
-        (emacs-lisp-mode)
-        (insert-file-contents file)
-        (check-parens)))
+    (with-temp-buffer
+      (let ((lib (getenv "PRE_COMMIT_ELISP_LIB")))
+        (if (and lib (file-exists-p lib))
+            (load lib nil nil t)
+          (error
+           "PRE_COMMIT_ELISP_LIB is not set or points to a non-existent file."
+           )))
+
+      (pre-commit-elisp-check-parens))
     """)
 
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 """Test the class Util()."""
 
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -18,23 +19,101 @@ SCRIPT_CHECK_NATIVE_COMPILE: Path = Path("hooks/elisp-check-native-compile.py")
 SCRIPT_CHECK_PARENS: Path = Path("hooks/elisp-check-parens.py")
 SCRIPT_INDENT: Path = Path("hooks/elisp-indent.py")
 
+# Name of the global configuration file, located in the home directory
+GLOBAL_CONFIG_FILE: str = ".pre-commit-elisp.el"
 
-def run_hook(script: Path, *files: Path) -> subprocess.CompletedProcess[str]:
+
+def run_hook(script: Path, *files: Path, cwd: Path | None = None,
+             home: Path | None = None) -> subprocess.CompletedProcess[str]:
     """Run an Elisp hook script on one or more files.
 
     :param script: The path to the script.
     :type script: Path
     :param files: The paths to the files to process.
     :type files: Path
+    :param cwd: The working directory of the hook process, which determines
+        the Git repository the hook applies its local variables to. Defaults
+        to the current directory.
+    :type cwd: Path | None
+    :param home: The HOME environment variable of the hook process, which
+        selects the global configuration file to load. Defaults to the
+        current environment.
+    :type home: Path | None
     :return: The completed process result.
     :rtype: subprocess.CompletedProcess[str]
     """
     cmd: list[str] = ["python", str(script)] + [str(f) for f in files]
+
+    env: dict[str, str] = dict(os.environ)
+    if home is not None:
+        env["HOME"] = str(home)
+
     result: subprocess.CompletedProcess[str] = subprocess.run(
-        cmd, capture_output=True, text=True)
+        cmd, capture_output=True, text=True,
+        cwd=str(cwd) if cwd is not None else None,
+        env=env)
     print(result.stdout)
     print(result.stderr)
     return result
+
+
+def setup_scratch_repository(base_dir: Path) -> Path:
+    """Create a Git repository without any local variables.
+
+    :param base_dir: The base temporary directory.
+    :type base_dir: Path
+    :return: The path to the Git repository directory.
+    :rtype: Path
+    """
+    repo_dir: Path = base_dir / "repo"
+    repo_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init"], cwd=str(repo_dir),
+                   capture_output=True, check=True)
+    return repo_dir
+
+
+def setup_scratch_home(base_dir: Path,
+                       global_config_content: str | None = None) -> Path:
+    """Create a home directory, optionally with a global configuration file.
+
+    :param base_dir: The base temporary directory.
+    :type base_dir: Path
+    :param global_config_content: The Elisp content of the
+        ~/.pre-commit-elisp.el file. The global configuration file is not
+        created when it is None.
+    :type global_config_content: str | None
+    :return: The path to the home directory.
+    :rtype: Path
+    """
+    home_dir: Path = base_dir / "home"
+    home_dir.mkdir(parents=True, exist_ok=True)
+
+    if global_config_content is not None:
+        (home_dir / GLOBAL_CONFIG_FILE).write_text(
+            global_config_content, encoding="utf-8")
+
+    return home_dir
+
+
+def write_warning_file(directory: Path) -> Path:
+    """Write an Elisp file that triggers a byte-compiler warning.
+
+    A free variable triggers a warning but is syntactically valid.
+
+    :param directory: The directory of the Elisp file.
+    :type directory: Path
+    :return: The path to the Elisp file.
+    :rtype: Path
+    """
+    warning_file: Path = directory / "warning.el"
+    warning_file.write_text(
+        ";;; warning.el -*- lexical-binding: t -*-\n"
+        "(defun pre-commit-elisp-test-warning ()\n"
+        "  pre-commit-elisp-test-unbound-variable)\n"
+        "(provide 'pre-commit-elisp-test-warning)\n"
+        ";;; warning.el ends here\n",
+        encoding="utf-8")
+    return warning_file
 
 # -----------------------------------------------------------------------------
 # CHECK BYTE COMPILE
@@ -176,6 +255,210 @@ def test_indent() -> None:
         assert expected_content == new_content
     finally:
         tmp_path.unlink(missing_ok=True)
+
+# -----------------------------------------------------------------------------
+# GLOBAL CONFIGURATION FILE (~/.pre-commit-elisp.el)
+# -----------------------------------------------------------------------------
+
+def test_global_configuration_absent() -> None:
+    """Run a hook when ~/.pre-commit-elisp.el does not exist.
+
+    :return: None.
+    :rtype: None
+    """
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        base_dir: Path = Path(tmp_dir)
+        repo_dir: Path = setup_scratch_repository(base_dir)
+        home_dir: Path = setup_scratch_home(base_dir)
+        warning_file: Path = write_warning_file(repo_dir)
+
+        result: subprocess.CompletedProcess[str] = run_hook(
+            SCRIPT_CHECK_BYTE_COMPILE.resolve(), warning_file,
+            cwd=repo_dir, home=home_dir)
+        assert result.returncode == 0
+        assert str(home_dir / GLOBAL_CONFIG_FILE) not in result.stderr
+
+
+def test_global_configuration_is_loaded() -> None:
+    """Apply the variables set by ~/.pre-commit-elisp.el to the hooks.
+
+    :return: None.
+    :rtype: None
+    """
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        base_dir: Path = Path(tmp_dir)
+        repo_dir: Path = setup_scratch_repository(base_dir)
+        home_dir: Path = setup_scratch_home(
+            base_dir,
+            "(setq pre-commit-elisp-error-on-compile-warning t)\n")
+        warning_file: Path = write_warning_file(repo_dir)
+
+        result: subprocess.CompletedProcess[str] = run_hook(
+            SCRIPT_CHECK_BYTE_COMPILE.resolve(), warning_file,
+            cwd=repo_dir, home=home_dir)
+        assert result.returncode != 0
+        assert str(home_dir / GLOBAL_CONFIG_FILE) in result.stderr
+        assert "reference to free variable" in result.stderr
+
+
+def test_global_configuration_dir_locals_precedence() -> None:
+    """Let .dir-locals.el of the repository override ~/.pre-commit-elisp.el.
+
+    :return: None.
+    :rtype: None
+    """
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        base_dir: Path = Path(tmp_dir)
+        repo_dir: Path = setup_scratch_repository(base_dir)
+        home_dir: Path = setup_scratch_home(
+            base_dir,
+            "(setq pre-commit-elisp-error-on-compile-warning t)\n")
+        warning_file: Path = write_warning_file(repo_dir)
+
+        (repo_dir / ".dir-locals.el").write_text(
+            "((nil . ((pre-commit-elisp-error-on-compile-warning . nil))))",
+            encoding="utf-8")
+
+        result: subprocess.CompletedProcess[str] = run_hook(
+            SCRIPT_CHECK_BYTE_COMPILE.resolve(), warning_file,
+            cwd=repo_dir, home=home_dir)
+        assert result.returncode == 0
+
+
+def test_global_configuration_load_path() -> None:
+    """Extend load-path from ~/.pre-commit-elisp.el.
+
+    :return: None.
+    :rtype: None
+    """
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        base_dir: Path = Path(tmp_dir)
+        repo_dir: Path = setup_scratch_repository(base_dir)
+        home_dir: Path = setup_scratch_home(base_dir)
+
+        library_dir: Path = base_dir / "global-elisp"
+        library_dir.mkdir(parents=True, exist_ok=True)
+        (library_dir / "global-lib.el").write_text(
+            ";;; global-lib.el -*- lexical-binding: t -*-\n"
+            "(provide 'global-lib)\n"
+            ";;; global-lib.el ends here\n",
+            encoding="utf-8")
+
+        use_file: Path = repo_dir / "use.el"
+        use_file.write_text(
+            ";;; use.el -*- lexical-binding: t -*-\n"
+            "(require 'global-lib)\n"
+            "(provide 'use)\n"
+            ";;; use.el ends here\n",
+            encoding="utf-8")
+
+        # Without the global configuration file, the library is unreachable
+        result: subprocess.CompletedProcess[str] = run_hook(
+            SCRIPT_CHECK_BYTE_COMPILE.resolve(), use_file,
+            cwd=repo_dir, home=home_dir)
+        assert result.returncode != 0
+
+        (home_dir / GLOBAL_CONFIG_FILE).write_text(
+            '(add-to-list (quote load-path) "{}")\n'.format(library_dir),
+            encoding="utf-8")
+
+        result = run_hook(SCRIPT_CHECK_BYTE_COMPILE.resolve(), use_file,
+                          cwd=repo_dir, home=home_dir)
+        assert result.returncode == 0
+
+
+def test_global_configuration_error_is_fatal() -> None:
+    """Fail the hooks when ~/.pre-commit-elisp.el cannot be loaded.
+
+    :return: None.
+    :rtype: None
+    """
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        base_dir: Path = Path(tmp_dir)
+        repo_dir: Path = setup_scratch_repository(base_dir)
+        home_dir: Path = setup_scratch_home(
+            base_dir, '(setq pre-commit-elisp-load-path ("unbalanced\n')
+        warning_file: Path = write_warning_file(repo_dir)
+
+        result: subprocess.CompletedProcess[str] = run_hook(
+            SCRIPT_CHECK_BYTE_COMPILE.resolve(), warning_file,
+            cwd=repo_dir, home=home_dir)
+        assert result.returncode != 0
+        assert str(home_dir / GLOBAL_CONFIG_FILE) in result.stderr
+
+
+def test_global_configuration_indent_hook() -> None:
+    """Apply the variables set by ~/.pre-commit-elisp.el to elisp-indent.
+
+    :return: None.
+    :rtype: None
+    """
+    messy_content: str = (
+        ";;; messy.el -*- lexical-binding: t -*-\n"
+        "(defun pre-commit-elisp-test-messy ()\n"
+        '(message "messy"))\n'
+        "(provide 'pre-commit-elisp-test-messy)\n"
+        ";;; messy.el ends here\n")
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        base_dir: Path = Path(tmp_dir)
+        repo_dir: Path = setup_scratch_repository(base_dir)
+
+        messy_file: Path = repo_dir / "messy.el"
+        messy_file.write_text(messy_content, encoding="utf-8")
+        home_dir: Path = setup_scratch_home(base_dir)
+
+        result: subprocess.CompletedProcess[str] = run_hook(
+            SCRIPT_INDENT.resolve(), messy_file,
+            cwd=repo_dir, home=home_dir)
+        assert result.returncode == 0
+        assert messy_file.read_text(encoding="utf-8").splitlines()[2] == \
+            '  (message "messy"))'
+
+        home_dir = setup_scratch_home(
+            base_dir, "(setq lisp-indent-offset 4)\n")
+        messy_file.write_text(messy_content, encoding="utf-8")
+
+        result = run_hook(SCRIPT_INDENT.resolve(), messy_file,
+                          cwd=repo_dir, home=home_dir)
+        assert result.returncode == 0
+        assert messy_file.read_text(encoding="utf-8").splitlines()[2] == \
+            '    (message "messy"))'
+
+def test_global_configuration_check_parens_hook() -> None:
+    """Load ~/.pre-commit-elisp.el from the elisp-check-parens hook.
+
+    :return: None.
+    :rtype: None
+    """
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        base_dir: Path = Path(tmp_dir)
+        repo_dir: Path = setup_scratch_repository(base_dir)
+        home_dir: Path = setup_scratch_home(
+            base_dir, '(setq pre-commit-elisp-load-path ("unbalanced\n')
+
+        valid_file: Path = repo_dir / "valid.el"
+        valid_file.write_text(
+            ";;; valid.el -*- lexical-binding: t -*-\n"
+            "(defun pre-commit-elisp-test-valid ()\n"
+            '  (message "valid"))\n'
+            "(provide 'pre-commit-elisp-test-valid)\n"
+            ";;; valid.el ends here\n",
+            encoding="utf-8")
+
+        # The file is syntactically valid, yet the hook must fail because it
+        # loads the broken global configuration file
+        result: subprocess.CompletedProcess[str] = run_hook(
+            SCRIPT_CHECK_PARENS.resolve(), valid_file,
+            cwd=repo_dir, home=home_dir)
+        assert result.returncode != 0
+        assert str(home_dir / GLOBAL_CONFIG_FILE) in result.stderr
+
+        (home_dir / GLOBAL_CONFIG_FILE).unlink()
+
+        result = run_hook(SCRIPT_CHECK_PARENS.resolve(), valid_file,
+                          cwd=repo_dir, home=home_dir)
+        assert result.returncode == 0
 
 # -----------------------------------------------------------------------------
 # ERROR ON COMPILE WARN

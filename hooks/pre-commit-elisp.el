@@ -34,6 +34,22 @@
 (defvar pre-commit-elisp-error-on-compile-warning nil)
 (defvar pre-commit-elisp-load-path nil)
 
+(defvar pre-commit-elisp-global-config-file "~/.pre-commit-elisp.el"
+  "Path to the global configuration file, loaded when it exists.
+Set this variable to nil to disable the global configuration file.")
+
+(defun pre-commit-elisp-load-global-configuration ()
+  "Load the global configuration file.
+The path is defined by pre-commit-elisp-global-config-file.
+Do nothing when that variable is nil or when the file does not exist.
+Signal an error when the file exists but fails to load, so that a broken
+global configuration file always fails the pre-commit hooks."
+  (when pre-commit-elisp-global-config-file
+    (let ((file (expand-file-name pre-commit-elisp-global-config-file)))
+      (when (file-exists-p file)
+        (message "[INFO] Load global configuration file: %s" file)
+        (load file)))))
+
 (defun pre-commit-elisp--internal-compile-load-dir-locals (prefix)
   "Hack local variables.
 PREFIX is the same prefix as `pre-commit-elisp--compile'."
@@ -235,6 +251,10 @@ USE-TMP-FILES compile in temporary files instead in the elisp file directory."
     (setq pre-commit-elisp-load-path nil)
     (setq w32-disable-abort-dialog t)
     (setq load-prefer-newer t)
+
+    ;; Load the global configuration file before .dir-locals.el, so that
+    ;; the repository local variables have the precedence
+    (pre-commit-elisp-load-global-configuration)
     (pre-commit-elisp--internal-compile-load-dir-locals prefix)
 
     ;; Set original-load-path after the .dir-locals logic updates load-path
@@ -286,6 +306,8 @@ USE-TMP-FILES compile in temporary files instead in the elisp file directory."
 
 (defun pre-commit-elisp-indent ()
   "Indent the Elisp files passed as command-line arguments."
+  (pre-commit-elisp-load-global-configuration)
+
   (dolist (file command-line-args-left)
     (message "[ELISP INDENT] %s" file)
     (with-temp-buffer
@@ -321,6 +343,19 @@ USE-TMP-FILES compile in temporary files instead in the elisp file directory."
 
       (let ((inhibit-quit t))
         (write-region (point-min) (point-max) file)))))
+
+(defun pre-commit-elisp-check-parens ()
+  "Check the Elisp files passed as command-line arguments.
+Unbalanced parentheses signal an error for the file concerned."
+  (pre-commit-elisp-load-global-configuration)
+
+  (dolist (file command-line-args-left)
+    (message "[ELISP CHECK-PARENS] %s" file)
+    (with-temp-buffer
+      (setq-local lexical-binding t)
+      (emacs-lisp-mode)
+      (insert-file-contents file)
+      (check-parens))))
 
 (provide 'pre-commit-elisp)
 

@@ -56,6 +56,23 @@ pre-commit run --all-files
 
 ## Customizations
 
+#### Global configuration file (~/.pre-commit-elisp.el)
+
+The `~/.pre-commit-elisp.el` file is loaded before each hook run when it exists. This allows configuring the pre-commit hooks globally with any Elisp code, such as adding directories to `load-path` or treating compilation warnings as errors in every repository:
+
+```elisp
+;; ~/.pre-commit-elisp.el
+(add-to-list 'load-path "~/.emacs-repos/")
+(setq pre-commit-elisp-error-on-compile-warning t)
+```
+
+The global configuration file is loaded **before** `.dir-locals.el`, so the repository local variables always have precedence for `pre-commit-elisp-load-path` and `pre-commit-elisp-error-on-compile-warning`.
+
+* The `pre-commit-elisp-global-config-file` variable holds the path to this file. It can be set to `nil` to disable the global configuration file.
+* An Elisp error in `~/.pre-commit-elisp.el` makes the hooks fail, as expected from a broken configuration.
+* Entries of `pre-commit-elisp-load-path` defined in the global configuration file are resolved relative to the Git repository root, so absolute paths or paths starting with `~` are recommended.
+* Every hook loads this file, `elisp-check-parens` and `elisp-indent` included, so a global configuration applies uniformly, and a broken configuration fails every hook.
+
 #### Customizing load-path
 
 Scripts such as `elisp-check-byte-compile`, `elisp-byte-compile`, `elisp-check-native-compile`, `elisp-native-compile` support customizing the `load-path` variable using a `.dir-locals.el` variable `pre-commit-elisp-load-path`. This variable allows specifying the directories that should be included in the `load-path` without modifying the scripts themselves, ensuring that dependencies and libraries located in the project or its subdirectories are correctly available for byte-compilation.
