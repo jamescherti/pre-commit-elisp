@@ -72,6 +72,8 @@ The global configuration file is loaded **before** `.dir-locals.el`, so the repo
 * An Elisp error in `~/.pre-commit-elisp.el` makes the hooks fail, as expected from a broken configuration.
 * Entries of `pre-commit-elisp-load-path` defined in the global configuration file are resolved relative to the Git repository root, so absolute paths or paths starting with `~` are recommended.
 * Every hook loads this file, `elisp-check-parens` and `elisp-indent` included, so a global configuration applies uniformly, and a broken configuration fails every hook.
+* The file is loaded exactly as `pre-commit-elisp-global-config-file` names it: no suffix is searched, so a byte-compiled sibling such as `~/.pre-commit-elisp.elc` is never loaded in place of the file you named.
+* Every hook run starts its own Emacs process, so the configuration applies to that process only. A direct modification such as an `add-to-list` of `load-path` affects the remaining work of the same hook run, and never leaks to another hook run or to an interactive Emacs session.
 
 #### Customizing load-path
 

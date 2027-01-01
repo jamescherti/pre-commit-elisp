@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 """Test the class Util()."""
 
+import json
 import os
 import subprocess
 import tempfile
@@ -49,7 +50,7 @@ def run_hook(script: Path, *files: Path, cwd: Path | None = None,
         env["HOME"] = str(home)
 
     result: subprocess.CompletedProcess[str] = subprocess.run(
-        cmd, capture_output=True, text=True,
+        cmd, capture_output=True, check=False, text=True,
         cwd=str(cwd) if cwd is not None else None,
         env=env)
     print(result.stdout)
@@ -93,6 +94,20 @@ def setup_scratch_home(base_dir: Path,
             global_config_content, encoding="utf-8")
 
     return home_dir
+
+
+def elisp_string(value: str) -> str:
+    """Return a value as an Elisp double-quoted string literal.
+
+    Backslashes and double quotes are escaped, so that a path interpolated in
+    the content of a generated Elisp file cannot break the Elisp reader.
+
+    :param value: The string to convert.
+    :type value: str
+    :return: The Elisp string literal, including its quotes.
+    :rtype: str
+    """
+    return json.dumps(value, ensure_ascii=False)
 
 
 def write_warning_file(directory: Path) -> Path:
@@ -260,6 +275,7 @@ def test_indent() -> None:
 # GLOBAL CONFIGURATION FILE (~/.pre-commit-elisp.el)
 # -----------------------------------------------------------------------------
 
+
 def test_global_configuration_absent() -> None:
     """Run a hook when ~/.pre-commit-elisp.el does not exist.
 
@@ -325,9 +341,17 @@ def test_global_configuration_dir_locals_precedence() -> None:
         assert result.returncode == 0
 
 
-def test_global_configuration_load_path() -> None:
+@pytest.mark.parametrize("library_name",
+                         ["global-elisp", "global-elisp\\libs"])
+def test_global_configuration_load_path(library_name: str) -> None:
     """Extend load-path from ~/.pre-commit-elisp.el.
 
+    The library directory name is tested with and without a backslash, because
+    the path is interpolated in the Elisp content of the generated global
+    configuration file.
+
+    :param library_name: The name of the directory to add to load-path.
+    :type library_name: str
     :return: None.
     :rtype: None
     """
@@ -336,7 +360,7 @@ def test_global_configuration_load_path() -> None:
         repo_dir: Path = setup_scratch_repository(base_dir)
         home_dir: Path = setup_scratch_home(base_dir)
 
-        library_dir: Path = base_dir / "global-elisp"
+        library_dir: Path = base_dir / library_name
         library_dir.mkdir(parents=True, exist_ok=True)
         (library_dir / "global-lib.el").write_text(
             ";;; global-lib.el -*- lexical-binding: t -*-\n"
@@ -358,8 +382,10 @@ def test_global_configuration_load_path() -> None:
             cwd=repo_dir, home=home_dir)
         assert result.returncode != 0
 
+        load_path_entry: str = elisp_string(str(library_dir))
+
         (home_dir / GLOBAL_CONFIG_FILE).write_text(
-            '(add-to-list (quote load-path) "{}")\n'.format(library_dir),
+            f"(add-to-list (quote load-path) {load_path_entry})\n",
             encoding="utf-8")
 
         result = run_hook(SCRIPT_CHECK_BYTE_COMPILE.resolve(), use_file,
@@ -424,6 +450,7 @@ def test_global_configuration_indent_hook() -> None:
         assert result.returncode == 0
         assert messy_file.read_text(encoding="utf-8").splitlines()[2] == \
             '    (message "messy"))'
+
 
 def test_global_configuration_check_parens_hook() -> None:
     """Load ~/.pre-commit-elisp.el from the elisp-check-parens hook.

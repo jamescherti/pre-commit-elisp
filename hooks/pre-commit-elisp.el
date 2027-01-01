@@ -42,13 +42,16 @@ Set this variable to nil to disable the global configuration file.")
   "Load the global configuration file.
 The path is defined by pre-commit-elisp-global-config-file.
 Do nothing when that variable is nil or when the file does not exist.
+The file is loaded exactly as its name is given, without probing suffixes.
 Signal an error when the file exists but fails to load, so that a broken
 global configuration file always fails the pre-commit hooks."
   (when pre-commit-elisp-global-config-file
     (let ((file (expand-file-name pre-commit-elisp-global-config-file)))
       (when (file-exists-p file)
         (message "[INFO] Load global configuration file: %s" file)
-        (load file)))))
+        ;; NOSUFFIX is non-nil: load the exact file, without probing
+        ;; alternative representations such as a byte-compiled sibling
+        (load file nil nil t)))))
 
 (defun pre-commit-elisp--internal-compile-load-dir-locals (prefix)
   "Hack local variables.
