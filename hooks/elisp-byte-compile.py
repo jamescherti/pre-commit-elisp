@@ -26,7 +26,8 @@
 
 Alternative approach: To prevent .elc files from appearing in the repository,
 use elisp-check-byte-compile instead of elisp-byte-compile. It performs
-compilation checks entirely in temporary files."""
+compilation checks entirely in temporary files.
+"""
 
 import sys
 
@@ -34,6 +35,11 @@ from pre_commit_elisp import run_elisp
 
 
 def elisp_byte_compile() -> int:
+    """Execute byte compilation for Emacs Lisp files.
+
+    :return: The exit status from the byte compilation process.
+    :rtype: int
+    """
     return run_elisp("""
     (with-temp-buffer
       (let ((lib (getenv "PRE_COMMIT_ELISP_LIB")))

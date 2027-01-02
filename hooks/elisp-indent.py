@@ -30,6 +30,11 @@ from pre_commit_elisp import run_elisp
 
 
 def elisp_indent() -> int:
+    """Indent Elisp files according to Emacs Lisp style conventions.
+
+    :return: The exit status from the indentation process.
+    :rtype: int
+    """
     return run_elisp("""
     (with-temp-buffer
       (let ((lib (getenv "PRE_COMMIT_ELISP_LIB")))

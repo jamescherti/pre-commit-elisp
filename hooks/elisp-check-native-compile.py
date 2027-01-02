@@ -22,11 +22,10 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
-"""
-This script native-compiles the Emacs Lisp files provided as arguments into
-temporary files. All generated temporary files, including the compiled .elc
-files, are automatically deleted after compilation to ensure no residual
-artifacts remain.
+"""Native-compile the Emacs Lisp files provided as arguments into temporary files.
+
+All generated temporary files, including the compiled .elc files, are
+automatically deleted after compilation to ensure no residual artifacts remain.
 """
 
 import sys
